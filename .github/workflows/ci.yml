@@ -1,0 +1,140 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (build, migrations check, unit + integration tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build
+        working-directory: backend
+        run: dotnet build MiniFactoryIoT.slnx -c Release
+      - name: Model and migrations are in sync
+        working-directory: backend
+        run: |
+          dotnet tool install --global dotnet-ef --version 11.0.1
+          dotnet ef migrations has-pending-model-changes \
+            --project src/MiniFactoryIoT.Infrastructure --startup-project src/MiniFactoryIoT.Api \
+            --configuration Release --no-build
+      - name: Test (integration tests start PostgreSQL and Mosquitto with Testcontainers)
+        working-directory: backend
+        run: dotnet test --solution MiniFactoryIoT.slnx -c Release --no-build
+
+  simulator:
+    name: Simulator (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet build simulator/MiniFactoryIoT.Simulator -c Release
+
+  frontend:
+    name: Frontend (lint, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  end-to-end:
+    name: End to end (README steps against the real stack)
+    needs: [backend, simulator]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: 1. Start Mosquitto and PostgreSQL
+        run: |
+          cp infrastructure/.env.example infrastructure/.env
+          docker compose -f infrastructure/docker-compose.yml up -d --wait
+      - name: 2. Start the API
+        working-directory: backend/src/MiniFactoryIoT.Api
+        run: |
+          dotnet build -c Release
+          nohup dotnet run -c Release --no-build > /tmp/api.log 2>&1 &
+          for i in $(seq 60); do curl -fs http://localhost:5080/health > /dev/null && break; sleep 2; done
+          curl -fsS http://localhost:5080/health | jq .
+      - name: 3. Run the simulator for 5 messages
+        working-directory: simulator/MiniFactoryIoT.Simulator
+        run: dotnet run -c Release -- --interval-seconds 1 --count 5 --seed 42
+      - name: 4. Telemetry reached the database
+        run: |
+          sleep 2
+          count=$(curl -fsS "http://localhost:5080/api/machines/CONVEYOR-001/telemetry?take=50" | jq length)
+          echo "stored telemetry rows: $count"
+          test "$count" -ge 5
+          curl -fsS http://localhost:5080/api/machines/CONVEYOR-001 | jq .
+      - name: 5. Manual publish from PowerShell, duplicate is ignored
+        shell: pwsh
+        run: |
+          ./scripts/publish-sample.ps1 -MessageId ci-duplicate-001 -Temperature 70.5 -TotalProduced 900
+          ./scripts/publish-sample.ps1 -MessageId ci-duplicate-001 -Temperature 70.5 -TotalProduced 900
+          Start-Sleep -Seconds 2
+          $rows = Invoke-RestMethod "http://localhost:5080/api/machines/CONVEYOR-001/telemetry?take=50"
+          $found = @($rows | Where-Object { $_.messageId -eq 'ci-duplicate-001' })
+          if ($found.Count -ne 1) { throw "expected 1 row for ci-duplicate-001, got $($found.Count)" }
+          Write-Host "duplicate stored once"
+      - name: 6. Manual publish from bash raises a critical alarm
+        run: |
+          scripts/publish-sample.sh 96.5
+          sleep 2
+          curl -fsS "http://localhost:5080/api/alarms?status=open" | tee /tmp/alarms.json | jq .
+          jq -e 'map(select(.severity == "Critical")) | length == 1' /tmp/alarms.json
+      - name: 7. A subscriber sees what a publisher sends (mosquitto_sub)
+        run: |
+          docker compose -f infrastructure/docker-compose.yml exec -T mosquitto \
+            mosquitto_sub -t 'factory/+/+/telemetry' -C 1 -W 15 -v > /tmp/sub.txt &
+          sleep 1
+          scripts/publish-sample.sh 72.0 ci-subscriber-001
+          wait
+          cat /tmp/sub.txt
+          grep -q ci-subscriber-001 /tmp/sub.txt
+      - name: 8. Broker restart, the API reconnects by itself
+        run: |
+          docker compose -f infrastructure/docker-compose.yml restart mosquitto
+          for i in $(seq 30); do
+            status=$(curl -s http://localhost:5080/health | jq -r '.checks."telemetry-source".status')
+            [ "$status" = "Healthy" ] && break; sleep 1
+          done
+          curl -s http://localhost:5080/health | jq .
+          scripts/publish-sample.sh 73.0 ci-after-broker-restart
+          sleep 2
+          curl -fsS "http://localhost:5080/api/machines/CONVEYOR-001/telemetry?take=50" | jq -e 'map(select(.messageId == "ci-after-broker-restart")) | length == 1'
+      - name: 9. Database outage, the message is stored once PostgreSQL is back
+        run: |
+          docker compose -f infrastructure/docker-compose.yml stop postgres
+          scripts/publish-sample.sh 74.0 ci-during-db-outage
+          sleep 3
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5080/health)
+          echo "health during outage: $code"; test "$code" = 503
+          docker compose -f infrastructure/docker-compose.yml start postgres
+          for i in $(seq 60); do
+            curl -fs "http://localhost:5080/api/machines/CONVEYOR-001/telemetry?take=50" 2>/dev/null \
+              | jq -e 'map(select(.messageId == "ci-during-db-outage")) | length == 1' > /dev/null && { echo "stored after $i s"; exit 0; }
+            sleep 1
+          done
+          exit 1
+      - name: API log
+        if: always()
+        run: tail -60 /tmp/api.log
