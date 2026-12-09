@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- No package references on purpose: the domain knows nothing about MQTT, EF Core or HTTP. -->
+</Project>

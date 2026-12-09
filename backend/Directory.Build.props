@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <!-- Production code fails the build on warnings; test projects only report them. -->
+    <TreatWarningsAsErrors Condition="!$(MSBuildProjectName.EndsWith('Tests'))">true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CA1848;CA1873;CA1515;CA1711;CA2007;CA1716</NoWarn>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,32 @@
+name: scratch
+on:
+  push:
+    branches: [work]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet --version
+      - name: build
+        working-directory: backend
+        run: dotnet build MiniFactoryIoT.slnx -c Release 2>&1 | grep -E "error|warning|Build succeeded" | sort -u | head -80; test ${PIPESTATUS[0]} -eq 0
+      - name: migrations
+        working-directory: backend
+        run: |
+          dotnet tool install --global dotnet-ef --version 11.0.1
+          if [ ! -d src/MiniFactoryIoT.Infrastructure/Persistence/Migrations ]; then
+            dotnet ef migrations add InitialCreate --project src/MiniFactoryIoT.Infrastructure --startup-project src/MiniFactoryIoT.Api --output-dir Persistence/Migrations --configuration Release
+            echo MIGRATIONS-BEGIN; tar czf - src/MiniFactoryIoT.Infrastructure/Persistence/Migrations | base64 -w0; echo; echo MIGRATIONS-END
+            dotnet build MiniFactoryIoT.slnx -c Release 2>&1 | grep -E " error |Build succeeded" | head
+          fi
+          dotnet ef migrations has-pending-model-changes --project src/MiniFactoryIoT.Infrastructure --startup-project src/MiniFactoryIoT.Api --configuration Release --no-build
+      - name: test
+        working-directory: backend
+        run: dotnet test MiniFactoryIoT.slnx -c Release --no-build 2>&1 | grep -E "Passed!|Failed!|\[FAIL\]|error|Assert|Expected|Actual|at MiniFactory" | head -80
+      - name: simulator
+        working-directory: simulator/MiniFactoryIoT.Simulator
+        run: dotnet build -c Release 2>&1 | grep -E "error|warning|Build succeeded" | sort -u | head -30
