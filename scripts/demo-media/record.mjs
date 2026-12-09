@@ -135,7 +135,7 @@ async function record(name, scene, { full, crops = [], url = dashboard, ready = 
     }
     const webm = await video.path();
     console.log(`recorded ${name}`);
-    if (full) toGif(webm, full, { start });
+    if (full) toGif(webm, full, { start, fps: 8 });
     for (const c of crops) toGif(webm, c.gif, { start, box: boxes[c.box], width: c.width ?? 880, fps: 12 });
     return;
   }
@@ -173,8 +173,8 @@ await record('live', async (page, ctx) => {
 });
 
 // 2. The simulator in a terminal, and a subscriber watching the topic.
-terminal('term-simulator', 'term-simulator.sh', { cols: 92, rows: 16 });
-terminal('term-subscribe', 'term-subscribe.sh', { cols: 120, rows: 14 });
+terminal('term-simulator', 'term-simulator.sh', { cols: 92, rows: 19 });
+terminal('term-subscribe', 'term-subscribe.sh', { cols: 120, rows: 17 });
 
 await stopSimulator();
 await syncCounter();
@@ -228,7 +228,7 @@ await record('api-restart', async (page, ctx) => {
 }, { full: '04-api-restart.gif', crops: [{ gif: 'tour-connection.gif', box: 'top' }], retryIf: noAlarmBanner });
 
 // 8. Duplicate handling, seen from a terminal.
-terminal('term-duplicate', 'term-duplicate.sh', { cols: 100, rows: 16 });
+terminal('term-duplicate', 'term-duplicate.sh', { cols: 100, rows: 18 });
 
 // 9. Swagger: call GET /api/machines/{machineId}.
 await record('swagger', async (page) => {
@@ -243,8 +243,7 @@ await record('swagger', async (page) => {
   await block.locator('button.execute').click();
   await block.locator('.responses-wrapper .highlight-code').first().waitFor();
   await sleep(500);
-  await block.locator('.live-responses-table').first().scrollIntoViewIfNeeded();
-  await page.mouse.wheel(0, 260);
+  await block.locator('.request-url').first().evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   await sleep(3500);
 }, { full: '06-swagger.gif', url: `${api}/swagger`, ready: '.opblock' });
 
