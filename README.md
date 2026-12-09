@@ -10,16 +10,13 @@ There is no real sensor or PLC here. The data is simulated, and the dashboard sa
 
 ![Live dashboard](docs/media/01-live-dashboard.gif)
 
-| Temperature crosses 85 °C, then 95 °C | No data for 10 s, then the machine comes back |
-| --- | --- |
-| ![Warning and critical alarms](docs/media/02-alarm.gif) | ![Offline and back online](docs/media/03-offline-and-back.gif) |
-
-The GIFs are recorded by [a workflow](.github/workflows/demo-media.yml) that starts the real stack (Docker, API, simulator, dashboard) and drives it with Playwright. Nothing in them is mocked.
+<sub>Every GIF on this page comes from a real run: <a href=".github/workflows/demo-media.yml">a workflow</a> starts Mosquitto, PostgreSQL, the API, the simulator and the dashboard, then drives them with Playwright and a terminal recorder. No screen is mocked.</sub>
 
 ---
 
 ## Contents
 
+- [A tour of the app](#a-tour-of-the-app)
 1. [What it does](#1-what-it-does)
 2. [How the data flows](#2-how-the-data-flows)
 3. [Technologies, and why](#3-technologies-and-why)
@@ -37,6 +34,126 @@ The GIFs are recorded by [a workflow](.github/workflows/demo-media.yml) that sta
 Also: [tests](#tests), [design decisions](#design-decisions-and-trade-offs), [project layout](#project-layout), [docs/architecture.md](docs/architecture.md).
 
 ---
+
+## A tour of the app
+
+The dashboard watches one machine, **Conveyor Belt 1** (`CONVEYOR-001`). Below, each part of the screen is shown doing its job, followed by what happens behind it.
+
+### The screen at a glance
+
+<img src="docs/media/dashboard.png" alt="Dashboard overview" width="880">
+
+From top to bottom:
+
+| Area | What it tells you |
+| --- | --- |
+| **Header** | The app name, a *Demo · simulated machine data* tag so nobody mistakes it for a real line, and the state of the live connection to the server (**Live**, **Reconnecting…**, **Disconnected**). |
+| **Alarm banner** | Only appears while an alarm is open. Hidden the rest of the time. |
+| **Machine** | Name, id and line, an **Online / Offline** badge, and when the last reading arrived ("0 s ago"). |
+| **Key figures** | Motor temperature, running state, items produced, open alarms. |
+| **Temperature chart** | The last 50 readings, with the 85 °C and 95 °C limits drawn in. |
+| **Recent alarms** | Open and resolved alarms with when they were raised and resolved. |
+| **Recent telemetry** | The raw readings: device time, server receive time, temperature, state, counter and where the reading came from. |
+
+The design follows the *high-performance HMI* idea used in control rooms (ISA-101): the screen is grey and quiet while everything is normal, and colour is used only for something that needs a person. If a part of the screen turns amber or red, that is the part to look at.
+
+### Live readings
+
+<img src="docs/media/tour-kpis.gif" alt="Key figures updating live" width="880">
+
+The simulator sends a reading every second in this recording (every 2 seconds by default). Each one travels simulator → MQTT broker → API → database, and the API then pushes it to the browser over SignalR. The page never polls or reloads. The cards change as soon as the reading is stored.
+
+- **Motor temperature** shows the latest value and whether it is within limits.
+- **State** is *Running* or *Stopped*, as the machine reports it.
+- **Produced** is the machine's own counter. The dashboard shows it as-is and does not add anything up itself.
+- **Open alarms** counts the alarms that have not cleared yet.
+
+<img src="docs/media/tour-chart.gif" alt="Temperature chart moving" width="806">
+
+The chart scrolls as readings arrive. Its time axis is the **device time**, when the value was measured, not when it arrived. The dashed lines are the alarm limits: amber at 85 °C, red at 95 °C. The bands above them make it easy to see how close the motor is running to a limit.
+
+### When the motor overheats
+
+![Warning then critical alarm, then recovery](docs/media/02-alarm.gif)
+
+In this recording, readings are published by hand (the same way as [section 9](#9-send-an-mqtt-message-by-hand)) so the temperature climbs on cue: 79 → 97 °C, then back down.
+
+1. **86.2 °C, past 85:** the API opens a **Warning** alarm. The banner appears in amber, and the temperature card and the open alarm count turn amber.
+2. **96.1 °C, past 95:** a **Critical** alarm opens. The banner turns red and shows the most serious alarm, with *+1 more open* for the Warning still behind it. The trend line runs into the red band.
+3. **Cooling down:** each alarm clears on its own when the temperature drops **2 °C below its limit**, so Critical clears below 93 °C and Warning below 83 °C. When nothing is open, the banner disappears and the screen goes grey again.
+
+Up close, while a Warning is already open and the motor keeps heating:
+
+<img src="docs/media/tour-alarm-banner.gif" alt="Alarm banner escalating from warning to critical" width="880">
+
+<img src="docs/media/tour-alarm-list.gif" alt="Alarm list" width="412" align="right">
+
+The **Recent alarms** list keeps the history. Open alarms have a filled badge (amber or red), resolved ones turn grey and show when they cleared.
+
+Why the 2 °C gap? A motor sitting at 85.0 °C would otherwise open and close an alarm on every reading, and a list full of flickering alarms trains people to ignore it. The API also never opens a second alarm of the same level while one is open. A unique index in the database enforces that too.
+
+The limits are settings (`Telemetry:WarningCelsius`, `CriticalCelsius`, `ClearMarginCelsius`). The values here are for the demo. On a real machine they come from the people who run it.
+
+<br clear="right">
+
+### When the belt stops
+
+<img src="docs/media/tour-stopped.gif" alt="Machine stops and restarts" width="880">
+
+The machine reports `isRunning: false`. The state card switches to **Stopped · Counter paused**, the counter stays where it is, and the motor slowly cools. When the belt starts again, the counter moves on from the same number. Stopping is not an alarm: belts stop for many normal reasons. The dashboard just shows it.
+
+### When the machine goes quiet
+
+<img src="docs/media/tour-offline.gif" alt="Machine goes offline and comes back" width="880">
+
+If no reading has arrived for **10 seconds**, the badge turns red and says **Offline**, and the cards say *Last known value* and *Last known state*. The numbers are still shown, because the last known temperature is useful, but they are clearly marked as old. "Seconds ago" keeps counting so you can see how stale they are.
+
+When readings come back, everything returns to normal on its own. In this recording the simulator was restarted, so its counter starts again from 0 (see the [note in section 7](#7-run-the-simulator)).
+
+"Offline" only means "no data for 10 seconds". It cannot tell a stopped machine from a broken cable or a crashed gateway, so the dashboard does not pretend to. The window is a setting (`Telemetry:OfflineAfterSeconds`).
+
+<details>
+<summary>Full-screen version</summary>
+
+![Offline and back online](docs/media/03-offline-and-back.gif)
+
+</details>
+
+### When the server goes away
+
+<img src="docs/media/tour-connection.gif" alt="Connection lost and restored" width="880">
+
+Here the API process is stopped for about 10 seconds and started again while the simulator keeps running:
+
+1. The header switches to **Reconnecting…**: the browser lost its SignalR connection and is retrying (after 0, 2, 5 and 10 seconds).
+2. No readings reach the screen, so after 10 seconds the machine shows **Offline**.
+3. The API comes back. The broker kept every reading the simulator published in the meantime, because the API uses a *persistent MQTT session* and QoS 1. The API stores the backlog.
+4. The browser reconnects (**Live**), rejoins the machine's updates and reloads the latest data over REST, so the gap in the chart and the table is filled in.
+
+<details>
+<summary>Full-screen version</summary>
+
+![API restart](docs/media/04-api-restart.gif)
+
+</details>
+
+### Under the hood
+
+**The simulator.** A small console app that plays the conveyor belt and prints what it sends ([section 7](#7-run-the-simulator)):
+
+<img src="docs/media/term-simulator.gif" alt="Simulator in a terminal" width="846">
+
+**What is on the wire.** Any MQTT client can listen in. Here `mosquitto_sub` subscribes to `factory/#` and prints four messages from the simulator: the topic, then the JSON ([section 11](#11-message-format)):
+
+<img src="docs/media/term-subscribe.gif" alt="mosquitto_sub showing telemetry messages" width="880">
+
+**The same message twice.** With QoS 1, the broker resends a message until it is acknowledged, so a message can arrive twice. Here one reading is published twice with the same `messageId`. The API receives both, stores the first and skips the second, and the database holds one row:
+
+<img src="docs/media/term-duplicate.gif" alt="Duplicate message is stored once" width="880">
+
+**The REST API.** Everything the dashboard shows can also be read from the API. Swagger UI lets you try it in the browser ([section 10](#10-addresses)):
+
+<img src="docs/media/05-swagger.gif" alt="Calling the API from Swagger UI" width="880">
 
 ## 1. What it does
 
@@ -194,10 +311,13 @@ dotnet run --project simulator/MiniFactoryIoT.Simulator
 Every 2 seconds it publishes one reading and prints a summary:
 
 ```text
-14:02:11   73.4 °C  running  produced    18
-14:02:13   73.9 °C  running  produced    19
-14:02:15   87.2 °C  running  produced    21  WARNING
+Connected to the broker.
+03:58:08   72.8 °C  running  produced     2
+03:58:10   74.1 °C  running  produced     4
+03:58:12   74.9 °C  running  produced     5
 ```
+
+Readings at or above 85 °C are marked `WARNING`, at or above 95 °C `CRITICAL`. There is a recording of it in the [tour](#under-the-hood).
 
 Options (add them after `--`):
 
@@ -245,16 +365,7 @@ npm run dev
 
 Open http://localhost:5173. The dashboard loads the current state and history over REST, then connects to SignalR. With the simulator running, the temperature, the chart and the counter change on their own.
 
-What the screen shows:
-
-- **Header.** "Demo · simulated machine data", and the live connection to the server (Live, Reconnecting, Disconnected).
-- **Alarm banner.** Appears only while alarms are open.
-- **Machine.** Name, Online or Offline, and how long ago the last data arrived.
-- **Key figures.** Temperature, running state, produced items, open alarms. When the machine is offline they are labelled as last known values.
-- **Chart.** The last 50 temperatures, with the 85 °C and 95 °C limits.
-- **Recent alarms** and **recent telemetry.** The table shows both device time and server receive time.
-
-The look follows the "high-performance HMI" idea used in control rooms (ISA-101): grey and calm when all is well, colour only for something that needs attention.
+The [tour](#a-tour-of-the-app) above walks through every part of the screen.
 
 The API address defaults to `http://localhost:5080`. To change it, copy `frontend/.env.example` to `frontend/.env` and edit `VITE_API_URL`.
 
@@ -338,7 +449,7 @@ REST endpoints:
 
 SignalR: clients call `JoinMachine("CONVEYOR-001")` and receive `TelemetryUpdated`, `AlarmCreated` and `AlarmResolved` for that machine.
 
-<img src="docs/media/swagger.png" alt="Swagger UI" width="640">
+Swagger UI in action is shown in the [tour](#under-the-hood).
 
 ## 11. Message format
 
