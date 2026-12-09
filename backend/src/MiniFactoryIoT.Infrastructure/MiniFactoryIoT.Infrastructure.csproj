@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Protocols and storage: EF Core + PostgreSQL, MQTTnet, background services. -->
+  <ItemGroup>
+    <ProjectReference Include="..\MiniFactoryIoT.Application\MiniFactoryIoT.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="EFCore.NamingConventions" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="MQTTnet" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MiniFactoryIoT.UnitTests" />
+    <InternalsVisibleTo Include="MiniFactoryIoT.IntegrationTests" />
+  </ItemGroup>
+</Project>
