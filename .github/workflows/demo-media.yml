@@ -2,8 +2,6 @@ name: demo-media
 # Records the GIFs used in the README from a real run of the whole stack.
 on:
   workflow_dispatch:
-  push:
-    branches: [work]
 jobs:
   record:
     runs-on: ubuntu-latest
@@ -55,7 +53,6 @@ jobs:
           done
           cp /tmp/media-raw/*.png media/
           ls -la media
-          echo MEDIA-BEGIN; tar cf - media | base64; echo MEDIA-END
       - name: Logs
         if: always()
         run: tail -40 /tmp/api.log; tail -20 /tmp/vite.log
