@@ -101,6 +101,40 @@ jobs:
           sleep 2
           curl -fsS "http://localhost:5080/api/alarms?status=open" | tee /tmp/alarms.json | jq .
           jq -e 'map(select(.severity == "Critical")) | length == 1' /tmp/alarms.json
+      - name: 7. A subscriber sees what a publisher sends (mosquitto_sub)
+        run: |
+          docker compose -f infrastructure/docker-compose.yml exec -T mosquitto \
+            mosquitto_sub -t 'factory/+/+/telemetry' -C 1 -W 15 -v > /tmp/sub.txt &
+          sleep 1
+          scripts/publish-sample.sh 72.0 ci-subscriber-001
+          wait
+          cat /tmp/sub.txt
+          grep -q ci-subscriber-001 /tmp/sub.txt
+      - name: 8. Broker restart, the API reconnects by itself
+        run: |
+          docker compose -f infrastructure/docker-compose.yml restart mosquitto
+          for i in $(seq 30); do
+            status=$(curl -s http://localhost:5080/health | jq -r '.checks."telemetry-source".status')
+            [ "$status" = "Healthy" ] && break; sleep 1
+          done
+          curl -s http://localhost:5080/health | jq .
+          scripts/publish-sample.sh 73.0 ci-after-broker-restart
+          sleep 2
+          curl -fsS "http://localhost:5080/api/machines/CONVEYOR-001/telemetry?take=50" | jq -e 'map(select(.messageId == "ci-after-broker-restart")) | length == 1'
+      - name: 9. Database outage, the message is stored once PostgreSQL is back
+        run: |
+          docker compose -f infrastructure/docker-compose.yml stop postgres
+          scripts/publish-sample.sh 74.0 ci-during-db-outage
+          sleep 3
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5080/health)
+          echo "health during outage: $code"; test "$code" = 503
+          docker compose -f infrastructure/docker-compose.yml start postgres
+          for i in $(seq 60); do
+            curl -fs "http://localhost:5080/api/machines/CONVEYOR-001/telemetry?take=50" 2>/dev/null \
+              | jq -e 'map(select(.messageId == "ci-during-db-outage")) | length == 1' > /dev/null && { echo "stored after $i s"; exit 0; }
+            sleep 1
+          done
+          exit 1
       - name: API log
         if: always()
         run: tail -60 /tmp/api.log
