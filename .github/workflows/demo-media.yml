@@ -50,11 +50,12 @@ jobs:
           mkdir -p media
           for f in /tmp/media-raw/*.webm; do
             name=$(basename "$f" .webm)
-            ffmpeg -loglevel error -y -i "$f" -vf "fps=10,scale=960:-1:flags=lanczos,palettegen=stats_mode=diff" /tmp/palette.png
-            ffmpeg -loglevel error -y -i "$f" -i /tmp/palette.png -lavfi "fps=10,scale=960:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" "media/$name.gif"
+            ffmpeg -loglevel error -y -i "$f" -vf "fps=8,scale=880:-1:flags=lanczos,palettegen=max_colors=96:stats_mode=diff" /tmp/palette.png
+            ffmpeg -loglevel error -y -i "$f" -i /tmp/palette.png -lavfi "fps=8,scale=880:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=none:diff_mode=rectangle" "media/$name.gif"
           done
           cp /tmp/media-raw/*.png media/
           ls -la media
+          echo MEDIA-BEGIN; tar cf - media | base64; echo MEDIA-END
       - name: Logs
         if: always()
         run: tail -40 /tmp/api.log; tail -20 /tmp/vite.log
