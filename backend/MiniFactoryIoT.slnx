@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MiniFactoryIoT.Domain/MiniFactoryIoT.Domain.csproj" />
+    <Project Path="src/MiniFactoryIoT.Application/MiniFactoryIoT.Application.csproj" />
+    <Project Path="src/MiniFactoryIoT.Infrastructure/MiniFactoryIoT.Infrastructure.csproj" />
+    <Project Path="src/MiniFactoryIoT.Api/MiniFactoryIoT.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MiniFactoryIoT.UnitTests/MiniFactoryIoT.UnitTests.csproj" />
+    <Project Path="tests/MiniFactoryIoT.IntegrationTests/MiniFactoryIoT.IntegrationTests.csproj" />
+  </Folder>
+</Solution>
