@@ -26,7 +26,7 @@ jobs:
           dotnet ef migrations has-pending-model-changes --project src/MiniFactoryIoT.Infrastructure --startup-project src/MiniFactoryIoT.Api --configuration Release --no-build
       - name: test
         working-directory: backend
-        run: dotnet test MiniFactoryIoT.slnx -c Release --no-build 2>&1 | grep -E "Passed!|Failed!|\[FAIL\]|error|Assert|Expected|Actual|at MiniFactory" | head -80
+        run: dotnet test --solution MiniFactoryIoT.slnx -c Release --no-build 2>&1 | tail -80
       - name: simulator
         working-directory: simulator/MiniFactoryIoT.Simulator
         run: dotnet build -c Release 2>&1 | grep -E "error|warning|Build succeeded" | sort -u | head -30
