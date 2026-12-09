@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.HttpResults;
 using MiniFactoryIoT.Application.Abstractions;
 using MiniFactoryIoT.Application.Machines;
 using MiniFactoryIoT.Domain;
@@ -93,6 +94,6 @@ internal static class MachineEndpoints
         return take is > 0 and <= MaxTake;
     }
 
-    private static IResult MachineNotFound(string machineId) =>
+    private static ProblemHttpResult MachineNotFound(string machineId) =>
         TypedResults.Problem($"Machine '{machineId}' does not exist.", statusCode: StatusCodes.Status404NotFound, title: "Machine not found");
 }
