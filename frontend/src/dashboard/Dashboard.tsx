@@ -38,7 +38,7 @@ export function Dashboard({ machineId, feed, load }: Props) {
           <>
             <AlarmLine alarms={state.alarms} />
             <MachineSummary machine={machine} online={isOnline(state, now)} lastHeardAt={state.lastHeardAt} now={now} />
-            <KpiCards machine={machine} />
+            <KpiCards machine={machine} online={isOnline(state, now)} />
             <div className="grid">
               <TemperatureChart telemetry={state.telemetry} />
               <AlarmList alarms={state.alarms} />

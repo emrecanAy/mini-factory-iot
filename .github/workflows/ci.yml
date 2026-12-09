@@ -1,0 +1,106 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (build, migrations check, unit + integration tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build
+        working-directory: backend
+        run: dotnet build MiniFactoryIoT.slnx -c Release
+      - name: Model and migrations are in sync
+        working-directory: backend
+        run: |
+          dotnet tool install --global dotnet-ef --version 11.0.1
+          dotnet ef migrations has-pending-model-changes \
+            --project src/MiniFactoryIoT.Infrastructure --startup-project src/MiniFactoryIoT.Api \
+            --configuration Release --no-build
+      - name: Test (integration tests start PostgreSQL and Mosquitto with Testcontainers)
+        working-directory: backend
+        run: dotnet test --solution MiniFactoryIoT.slnx -c Release --no-build
+
+  simulator:
+    name: Simulator (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet build simulator/MiniFactoryIoT.Simulator -c Release
+
+  frontend:
+    name: Frontend (lint, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  end-to-end:
+    name: End to end (README steps against the real stack)
+    needs: [backend, simulator]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: 1. Start Mosquitto and PostgreSQL
+        run: |
+          cp infrastructure/.env.example infrastructure/.env
+          docker compose -f infrastructure/docker-compose.yml up -d --wait
+      - name: 2. Start the API
+        working-directory: backend/src/MiniFactoryIoT.Api
+        run: |
+          dotnet build -c Release
+          nohup dotnet run -c Release --no-build > /tmp/api.log 2>&1 &
+          for i in $(seq 60); do curl -fs http://localhost:5080/health > /dev/null && break; sleep 2; done
+          curl -fsS http://localhost:5080/health | jq .
+      - name: 3. Run the simulator for 5 messages
+        working-directory: simulator/MiniFactoryIoT.Simulator
+        run: dotnet run -c Release -- --interval-seconds 1 --count 5 --seed 42
+      - name: 4. Telemetry reached the database
+        run: |
+          sleep 2
+          count=$(curl -fsS "http://localhost:5080/api/machines/CONVEYOR-001/telemetry?take=50" | jq length)
+          echo "stored telemetry rows: $count"
+          test "$count" -ge 5
+          curl -fsS http://localhost:5080/api/machines/CONVEYOR-001 | jq .
+      - name: 5. Manual publish from PowerShell, duplicate is ignored
+        shell: pwsh
+        run: |
+          ./scripts/publish-sample.ps1 -MessageId ci-duplicate-001 -Temperature 70.5 -TotalProduced 900
+          ./scripts/publish-sample.ps1 -MessageId ci-duplicate-001 -Temperature 70.5 -TotalProduced 900
+          Start-Sleep -Seconds 2
+          $rows = Invoke-RestMethod "http://localhost:5080/api/machines/CONVEYOR-001/telemetry?take=50"
+          $found = @($rows | Where-Object { $_.messageId -eq 'ci-duplicate-001' })
+          if ($found.Count -ne 1) { throw "expected 1 row for ci-duplicate-001, got $($found.Count)" }
+          Write-Host "duplicate stored once"
+      - name: 6. Manual publish from bash raises a critical alarm
+        run: |
+          scripts/publish-sample.sh 96.5
+          sleep 2
+          curl -fsS "http://localhost:5080/api/alarms?status=open" | tee /tmp/alarms.json | jq .
+          jq -e 'map(select(.severity == "Critical")) | length == 1' /tmp/alarms.json
+      - name: API log
+        if: always()
+        run: tail -60 /tmp/api.log

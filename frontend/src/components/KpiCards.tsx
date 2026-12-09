@@ -2,7 +2,7 @@ import type { MachineView } from '../api/types';
 import { formatCelsius, formatCount } from '../format';
 import { levelOf } from './levels';
 
-export function KpiCards({ machine }: { machine: MachineView }) {
+export function KpiCards({ machine, online = true }: { machine: MachineView; online?: boolean }) {
   const level = levelOf(machine.temperatureCelsius);
   const running = machine.isRunning;
   return (
@@ -13,12 +13,16 @@ export function KpiCards({ machine }: { machine: MachineView }) {
           {formatCelsius(machine.temperatureCelsius)}
           <span className="kpi__unit">°C</span>
         </p>
-        <p className="kpi__note">{level === 'normal' ? 'Within limits' : level === 'warning' ? 'Above 85 °C' : 'Above 95 °C'}</p>
+        <p className="kpi__note">
+          {!online ? 'Last known value' : level === 'normal' ? 'Within limits' : level === 'warning' ? 'Above 85 °C' : 'Above 95 °C'}
+        </p>
       </article>
       <article className="kpi" aria-label="Machine state">
         <h3>State</h3>
         <p className="kpi__value kpi__value--word">{running == null ? '—' : running ? 'Running' : 'Stopped'}</p>
-        <p className="kpi__note">{running ? 'Belt moving' : running === false ? 'Counter paused' : 'No data yet'}</p>
+        <p className="kpi__note">
+          {running == null ? 'No data yet' : !online ? 'Last known state' : running ? 'Belt moving' : 'Counter paused'}
+        </p>
       </article>
       <article className="kpi" aria-label="Produced">
         <h3>Produced</h3>

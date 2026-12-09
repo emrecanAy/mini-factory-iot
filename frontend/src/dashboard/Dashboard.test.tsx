@@ -58,6 +58,7 @@ describe('Dashboard', () => {
     await act(() => vi.advanceTimersByTimeAsync(11_000));
 
     expect(screen.getByText('Offline')).toBeInTheDocument();
+    expect(screen.getByText('Last known state')).toBeInTheDocument();
   });
 
   it('explains when the API cannot be reached', async () => {
