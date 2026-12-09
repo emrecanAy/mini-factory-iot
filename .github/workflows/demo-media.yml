@@ -1,0 +1,62 @@
+name: demo-media
+# Records the GIFs used in the README from a real run of the whole stack.
+on:
+  workflow_dispatch:
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Start broker and database
+        run: |
+          cp infrastructure/.env.example infrastructure/.env
+          docker compose -f infrastructure/docker-compose.yml up -d --wait
+      - name: Build API and simulator
+        run: |
+          dotnet build backend/src/MiniFactoryIoT.Api -c Release
+          dotnet build simulator/MiniFactoryIoT.Simulator -c Release -o /tmp/simulator
+      - name: Start API
+        working-directory: backend/src/MiniFactoryIoT.Api
+        run: |
+          nohup dotnet run -c Release --no-build --launch-profile http > /tmp/api.log 2>&1 &
+          for i in $(seq 60); do curl -fs http://localhost:5080/health && break; sleep 2; done
+          curl -fs http://localhost:5080/health
+      - name: Start dashboard
+        working-directory: frontend
+        run: |
+          npm ci
+          nohup npx vite --port 5173 --strictPort > /tmp/vite.log 2>&1 &
+          for i in $(seq 30); do curl -fs http://localhost:5173 >/dev/null && break; sleep 1; done
+      - name: Record
+        working-directory: scripts/demo-media
+        env:
+          SIMULATOR_DLL: /tmp/simulator/MiniFactoryIoT.Simulator.dll
+          MEDIA_DIR: /tmp/media-raw
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          node record.mjs
+      - name: Convert to GIF
+        run: |
+          sudo apt-get install -y ffmpeg > /dev/null
+          mkdir -p media
+          for f in /tmp/media-raw/*.webm; do
+            name=$(basename "$f" .webm)
+            ffmpeg -loglevel error -y -i "$f" -vf "fps=8,scale=880:-1:flags=lanczos,palettegen=max_colors=96:stats_mode=diff" /tmp/palette.png
+            ffmpeg -loglevel error -y -i "$f" -i /tmp/palette.png -lavfi "fps=8,scale=880:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=none:diff_mode=rectangle" "media/$name.gif"
+          done
+          cp /tmp/media-raw/*.png media/
+          ls -la media
+      - name: Logs
+        if: always()
+        run: tail -40 /tmp/api.log; tail -20 /tmp/vite.log
+      - uses: actions/upload-artifact@v5
+        with:
+          name: demo-media
+          path: media

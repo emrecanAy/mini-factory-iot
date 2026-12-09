@@ -1,0 +1,9 @@
+{
+  "name": "demo-media",
+  "private": true,
+  "type": "module",
+  "description": "Records the README GIFs from a running stack (see .github/workflows/demo-media.yml).",
+  "dependencies": {
+    "playwright": "^1.58.0"
+  }
+}
